@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>缓冲区审稿</title>
+  <link rel="stylesheet" href="/review.css">
+  <script src="/review.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>缓冲区审稿</h1>
+          <p id="project-name"></p>
+        </div>
+      </div>
+      <button id="refresh" class="button quiet" type="button">刷新缓冲区</button>
+    </div>
+  </header>
+  <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+  <div class="workspace">
+    <aside class="file-rail" aria-label="缓冲区稿件">
+      <h2>稿件 <span id="file-count"></span></h2>
+      <nav id="files" aria-label="选择稿件"></nav>
+    </aside>
+
+    <main id="workspace-main">
+      <div id="empty" class="paper empty" hidden>
+        <h2>缓冲区暂无稿件</h2>
+        <p>将新稿放入缓冲区后，刷新这里的稿件列表。</p>
+      </div>
+      <div id="document" hidden>
+        <header class="document-header">
+          <div>
+            <h2 id="document-name"></h2>
+            <p id="document-meta"></p>
+          </div>
+          <button id="finish" class="button primary" type="button">标记本版已审</button>
+        </header>
+        <div class="reading-controls">
+          <div class="view-picker" role="group" aria-label="阅读视图">
+            <button id="read-mode" aria-pressed="true" type="button">通读</button>
+            <button id="diff-mode" aria-pressed="false" type="button">看改动</button>
+          </div>
+          <label class="baseline-label" for="baseline">
+            <span>对照</span>
+            <select id="baseline" aria-label="选择对照版本"></select>
+          </label>
+          <div class="review-controls">
+            <label id="unchanged-control" class="unchanged-control" hidden>
+              <input id="show-unchanged" type="checkbox">
+              <span>显示相同部分</span>
+            </label>
+            <button id="new-note" class="button primary" type="button" disabled>添加批注</button>
+          </div>
+        </div>
+        <div id="inline-editor-slot"></div>
+        <section id="reading-view" class="paper reading-view" aria-label="正文">
+          <div id="manuscript" class="manuscript" data-text-offset="0"></div>
+        </section>
+        <section id="diff-view" aria-label="稿件改动" hidden>
+          <div class="diff-summary">
+            <p id="diff-summary"></p>
+            <div class="change-nav" role="group" aria-label="跳转改动">
+              <button id="previous-change" class="button quiet" type="button">上一处</button>
+              <button id="next-change" class="button quiet" type="button">下一处</button>
+            </div>
+          </div>
+          <div id="diff-blocks"></div>
+        </section>
+      </div>
+    </main>
+
+    <aside id="notes-rail" class="notes-rail" aria-label="批注" hidden>
+      <h2>批注 <span id="notes-count"></span></h2>
+      <div id="side-editor-slot">
+        <section id="note-editor" class="paper note-editor" aria-labelledby="note-title" hidden>
+          <form id="note-form">
+            <h3 id="note-title">添加批注</h3>
+            <p id="note-source" class="note-location" hidden></p>
+            <blockquote id="note-quote"></blockquote>
+            <label class="note-label" for="note-body">改稿意见</label>
+            <textarea id="note-body" rows="5" required></textarea>
+            <p id="note-error" role="alert" hidden></p>
+            <div class="note-editor-actions">
+              <button id="cancel-note" class="button quiet" type="button">取消</button>
+              <button id="save-note" class="button primary" type="submit">保存批注</button>
+            </div>
+          </form>
+        </section>
+      </div>
+      <p id="notes-empty">在正文或新版改动中划选文字，就可以添加批注。</p>
+      <div id="notes"></div>
+      <details id="closed-notes" hidden>
+        <summary id="closed-count"></summary>
+        <div id="closed-list"></div>
+      </details>
+    </aside>
+  </div>
+</body>
+</html>

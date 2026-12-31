@@ -28,6 +28,16 @@ git clone https://github.com/sincostancscseccot/zh-fiction-workflow.git "${CODEX
 
 已有小说项目使用自己的目录和命名。完整权限表、工作流程和各阶段参考材料从技能入口读取。[查看 SKILL.md](SKILL.md)
 
+## 在浏览器审稿
+
+审稿页是可选的。可以继续直接改 TXT，也可以用 Python 3.9 或更新版本在仓库根目录启动本地审稿页，无需安装第三方依赖。
+
+```text
+python scripts/review_buffer.py "<作品目录>"
+```
+
+在「通读」或「看改动」中划选文字、保存批注。审完后点「标记本版已审」，同一事件或章节的新稿就能自动对照这版。清空缓冲区后，已保存的批注和快照仍保留在作品的审校目录里。[查看审稿页用法与存储位置](references/review-browser.md)
+
 ## 拆分修订合稿
 
 脚本需要 Python 3.9 或更新版本。合稿使用 UTF-8 TXT，章节标题形如 `第1章 开篇`。在仓库根目录预检第 1 到第 2 章的合稿可用下面的命令。
