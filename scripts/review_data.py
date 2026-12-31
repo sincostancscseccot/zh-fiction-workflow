@@ -159,6 +159,7 @@ class Project:
 
 class ReviewStore:
     def __init__(self, project):
+        self.project = project
         self.path = project.database
 
     @contextmanager
@@ -204,13 +205,16 @@ class ReviewStore:
                 return []
             return [
                 dict(row) for row in conn.execute(
-                    """SELECT id, name, reviewed_at, sha256 FROM versions WHERE work = ?
+                    """SELECT id, name, reviewed_at, sha256,
+                              EXISTS (SELECT 1 FROM notes WHERE version_id = versions.id) AS has_notes
+                       FROM versions WHERE work = ?
                        ORDER BY reviewed_at IS NULL, reviewed_at DESC, captured_at DESC""",
                     (work,),
                 )
             ]
 
-    def notes(self, work, current_id=""):
+    def notes(self, version_id, reply_target=""):
+        """An event groups comparison candidates. Only a single snapshot owns its notes."""
         with self.connection() as conn:
             if conn is None:
                 return []
@@ -223,8 +227,8 @@ class ReviewStore:
                        ORDER BY version_id != ?, updated_at DESC LIMIT 1
                    )
                    LEFT JOIN versions target ON target.id = r.version_id
-                   WHERE v.work = ? ORDER BY v.captured_at, n.start_pos""",
-                (current_id, work),
+                   WHERE n.version_id = ? ORDER BY n.start_pos, n.rowid""",
+                (reply_target, version_id),
             )
             return [dict(row) for row in rows]
 
@@ -282,27 +286,44 @@ class ReviewStore:
                 (timestamp() if reviewed else None, draft.id),
             )
 
-    def feedback(self, work=None):
+    def feedback(self, selector=""):
+        """Resolve a single live file first, or an explicitly requested saved version."""
+        snapshot = selector if SNAPSHOT_ID.fullmatch(selector) else None
+        filename = selector if Path(selector).suffix.lower() in MANUSCRIPT_TYPES else None
+        work = work_key(selector) if selector and not snapshot else None
+        matches = [] if snapshot else self.project.buffer_files()
+        if filename:
+            matches = [item for item in matches if item["name"] == filename]
+        elif work:
+            matches = [item for item in matches if item["work"] == work]
+        if len(matches) > 1:
+            raise ValueError("匹配到多份缓冲稿，请用 --feedback 指定完整文件名。")
+        draft = self.project.manuscript(matches[0]["ref"]) if matches else None
+        if draft:
+            snapshot = draft.id
         with self.connection() as conn:
-            if conn is None:
-                raise ValueError("这个项目还没有审稿页记录。")
-            active = conn.execute(
+            active = None if conn is None else conn.execute(
                 """SELECT id, work, name, ref, sha256, reviewed_at FROM versions
-                   WHERE (? IS NULL OR work = ?) AND (
-                       reviewed_at IS NOT NULL OR EXISTS (
-                           SELECT 1 FROM notes WHERE version_id = versions.id
-                       )
-                   ) ORDER BY MAX(
-                       COALESCE(reviewed_at, ''),
-                       COALESCE((SELECT MAX(updated_at) FROM notes WHERE version_id = versions.id), '')
-                   ) DESC LIMIT 1""",
-                (work, work),
+                   WHERE (:id IS NULL OR id = :id)
+                     AND (:name IS NULL OR name = :name)
+                     AND (:work IS NULL OR work = :work)
+                   ORDER BY captured_at DESC, rowid DESC LIMIT 1""",
+                {"id": snapshot, "name": filename, "work": work},
             ).fetchone()
-        if active is None:
+        if active is not None:
+            version = dict(active)
+        elif draft:
+            # Do not fall back to another file or an older copy of the same filename.
+            version = {
+                "id": draft.id, "work": draft.work, "name": draft.name, "ref": draft.ref,
+                "sha256": draft.sha256, "reviewed_at": None,
+            }
+        else:
             raise ValueError("找不到这份稿件的审阅记录。")
         return {
-            "version": dict(active),
-            "notes": [note for note in self.notes(active["work"]) if note["state"] == "open"],
+            "source": "buffer" if draft else "snapshot",
+            "version": version,
+            "notes": [note for note in self.notes(version["id"]) if note["state"] == "open"],
         }
 
     def save_replies(self, draft, entries):
@@ -331,31 +352,6 @@ class ReviewStore:
                        SET body = excluded.body, updated_at = excluded.updated_at""",
                     (note_id, draft.id, body.strip(), timestamp()),
                 )
-
-
-def locate_note(note, text, version, original):
-    if note["version_id"] == version:
-        return [note["start_pos"], note["end_pos"]]
-    quote = note["quote"]
-    if not quote:
-        return None
-    candidates = []
-    start = text.find(quote)
-    while start != -1:
-        end = start + len(quote)
-        left, right = note["left_context"][-12:], note["right_context"][:12]
-        score = len(left) if left and text.endswith(left, 0, start) else 0
-        score += len(right) if right and text.startswith(right, end) else 0
-        candidates.append((score, start, end))
-        start = text.find(quote, start + 1)
-    candidates.sort(reverse=True)
-    if len(candidates) == 1 and (
-        candidates[0][0] >= 6 or (len(quote.strip()) >= 8 and original.count(quote) == 1)
-    ):
-        return list(candidates[0][1:])
-    if len(candidates) > 1 and candidates[0][0] >= 6 and candidates[0][0] > candidates[1][0]:
-        return list(candidates[0][1:])
-    return None
 
 
 def inline_changes(old, new):

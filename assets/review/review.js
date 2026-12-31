@@ -8,6 +8,8 @@ const state = {
   view: "read",
   baseline: "",
   diff: null,
+  history: null,
+  comparison: 0,
   showUnchanged: false,
   change: -1,
   selection: null,
@@ -73,7 +75,7 @@ function renderFiles() {
   }));
 }
 
-async function refreshFiles() {
+async function refreshFiles(requestedFile) {
   const data = await request("/api/files");
   $("project-name").textContent = data.project;
   state.files = data.files.sort((a, b) => b.stamp.localeCompare(a.stamp) || b.name.localeCompare(a.name));
@@ -82,31 +84,56 @@ async function refreshFiles() {
     state.loading += 1;
     state.ref = "";
     state.doc = null;
+    state.diff = null;
+    state.history = null;
+    state.comparison += 1;
     clearSelection();
     $("document").hidden = true;
     $("notes-rail").hidden = !state.editing;
     $("notes").replaceChildren();
+    $("note-scope").hidden = true;
+    $("history-source").hidden = true;
+    $("closed-list").replaceChildren();
     $("closed-notes").hidden = true;
     $("notes-count").textContent = "";
     placeEditor();
     renderFiles();
     return;
   }
-  const selected = state.files.find((file) => file.ref === state.ref) || state.files[0];
+  const selected = requestedFile
+    ? state.files.find((file) => file.name === requestedFile)
+    : state.files.find((file) => file.ref === state.ref) || state.files[0];
+  if (!selected) {
+    renderFiles();
+    message("指定的稿件已不在缓冲区，请从稿件列表选择。", true);
+    return;
+  }
   await loadDocument(selected.ref);
+}
+
+async function fetchDocument(ref, replyTarget = "") {
+  const doc = await request("/api/document", { ref, reply_target: replyTarget });
+  // Older running servers returned every note for the event. Never mix versions.
+  doc.notes = doc.notes.filter((note) => note.version_id === doc.id);
+  return doc;
 }
 
 async function loadDocument(ref) {
   const turn = ++state.loading;
-  const doc = await request("/api/document", { ref });
+  const doc = await fetchDocument(ref);
   if (turn !== state.loading) return;
   const same = state.doc?.id === doc.id;
   state.ref = ref;
   state.doc = doc;
+  state.history = null;
+  state.comparison += 1;
   if (!same) {
     state.baseline = doc.baseline;
     state.diff = null;
     state.change = -1;
+    $("diff-blocks").replaceChildren();
+    $("notes-rail").scrollTop = 0;
+    $("closed-notes").open = false;
   }
   clearSelection();
   $("empty").hidden = true;
@@ -116,6 +143,7 @@ async function loadDocument(ref) {
   renderDocument();
   if (same) {
     if (state.view === "diff" && !state.baseline) showView("read");
+    if (state.view === "diff" && !state.diff) await loadDiff();
     return;
   }
   showView(state.baseline ? "diff" : "read");
@@ -182,6 +210,13 @@ function renderManuscript() {
 
 function showView(view) {
   state.view = view;
+  if (view === "read") {
+    state.comparison += 1;
+    if (state.history) {
+      state.history = null;
+      renderNotes();
+    }
+  }
   $("read-mode").setAttribute("aria-pressed", String(view === "read"));
   $("diff-mode").setAttribute("aria-pressed", String(view === "diff"));
   $("reading-view").hidden = view !== "read";
@@ -190,7 +225,7 @@ function showView(view) {
   clearSelection();
 }
 
-async function loadDiff() {
+async function loadDiff(withHistory = false) {
   if (!state.baseline) {
     showView("read");
     $("baseline").focus();
@@ -199,16 +234,24 @@ async function loadDiff() {
   }
   const baseline = state.baseline;
   const version = state.doc.id;
+  const turn = ++state.comparison;
+  state.history = null;
   showView("diff");
   state.diff = null;
   state.change = -1;
+  renderNotes();
   $("diff-summary").textContent = "正在对照这两版";
   $("diff-blocks").replaceChildren();
   updateNavigation();
-  const diff = await request("/api/diff", { old: baseline, new: "snapshot/" + version });
-  if (state.doc?.id !== version || state.baseline !== baseline) return;
+  const [diff, history] = await Promise.all([
+    request("/api/diff", { old: baseline, new: "snapshot/" + version }),
+    withHistory ? fetchDocument(baseline, version) : null,
+  ]);
+  if (turn !== state.comparison || state.doc?.id !== version || state.baseline !== baseline) return;
   state.diff = diff;
+  if (history && history.id === diff.old_id) state.history = history;
   renderDiff();
+  renderNotes();
 }
 
 const CHANGE_NAMES = {
@@ -232,12 +275,8 @@ function renderDiff() {
 function diffEntries(blocks) {
   const entries = [];
   const text = Array.from(state.doc.text);
-  const marks = currentMarks();
-  const originals = state.doc.notes
-    .filter((note) => note.version_id === state.diff.old_id && note.state !== "withdrawn")
-    .map((note) => ({ ...note, placement: [note.start_pos, note.end_pos] }));
-  const placedIds = new Set(marks.map((note) => note.id));
-  const oldOnly = originals.filter((note) => !placedIds.has(note.id));
+  const marks = state.history ? [] : currentMarks();
+  const originals = state.history?.notes.filter((note) => note.state !== "withdrawn") || [];
   let position = 0;
   let oldPosition = 0;
   function appendUnchanged(end) {
@@ -249,7 +288,7 @@ function diffEntries(blocks) {
     body.dataset.textOffset = String(position);
     // The gap between change blocks is identical in both versions. Even a
     // repeated quote can be located here by its exact old snapshot offset.
-    const shared = oldOnly
+    const shared = originals
       .filter((note) => note.start_pos < oldPosition + end - position && note.end_pos > oldPosition)
       .map((note) => ({ ...note, placement: note.placement.map((p) => p - oldPosition + position) }));
     appendMarkedText(body, excerpt, position, marks.concat(shared));
@@ -345,10 +384,22 @@ function goChange(index) {
 }
 
 function renderNotes() {
-  const active = state.doc.notes.filter((note) => note.state === "open");
-  const others = state.doc.notes.filter((note) => note.state !== "open");
-  $("notes-count").textContent = active.length || "";
-  $("notes-empty").hidden = state.doc.notes.length > 0 || Boolean(state.editing);
+  const scope = $("note-scope");
+  const versions = state.doc.options.filter((item) => item.ref.startsWith("snapshot/") && item.has_notes !== false);
+  scope.hidden = !versions.length;
+  scope.replaceChildren(
+    new Option(state.history ? "返回本稿批注" : "查看历史批注…", ""),
+    ...versions.map((item) => new Option(item.label, item.ref)),
+  );
+  scope.value = state.history ? "snapshot/" + state.history.id : "";
+  $("history-source").hidden = !state.history;
+  $("history-source").textContent = state.history ? "当前查看旧稿 · " + state.history.name : "";
+  $("notes-title").textContent = state.history ? "历史批注" : "本稿批注";
+  const { notes } = state.history || state.doc;
+  const active = notes.filter((note) => note.state === "open");
+  const others = notes.filter((note) => note.state !== "open");
+  $("notes-count").textContent = active.length;
+  $("notes-empty").hidden = notes.length > 0 || Boolean(state.editing);
   $("notes").replaceChildren(...active.map(renderNote));
   $("closed-notes").hidden = !others.length;
   $("closed-count").textContent = `已确认或撤回 · ${others.length}`;
@@ -361,7 +412,7 @@ function renderNote(note) {
   const quote = shortened(note.quote, 42);
   const label = note.state === "withdrawn"
     ? element("p", "note-anchor", quote)
-    : button(quote, () => goNote(note).catch(handle), "note-anchor");
+    : button(quote, () => goNote(note), "note-anchor");
   label.title = note.quote;
   card.append(label, element("p", "note-text", note.body));
   if (note.reply) {
@@ -371,9 +422,6 @@ function renderNote(note) {
       element("p", "note-text", note.reply),
     );
     card.append(response);
-  }
-  if (!note.placement && note.state === "open") {
-    card.append(element("p", "note-location", "新版原句不可唯一定位，可打开旧处对照。"));
   }
   const actions = element("div", "note-actions");
   if (note.state === "open") {
@@ -430,15 +478,7 @@ function goNoteCard(event) {
   }
 }
 
-async function goNote(note) {
-  const inDiff = state.view === "diff";
-  if (!note.placement && (!inDiff || state.diff?.old_id !== note.version_id)) {
-    const old = "snapshot/" + note.version_id;
-    if (!state.doc.options.some((item) => item.ref === old)) return;
-    state.baseline = old;
-    $("baseline").value = old;
-    await loadDiff();
-  }
+function goNote(note) {
   let marks = noteMarks(note.id);
   // A multi-paragraph selection may be only partly visible in context lines.
   const visible = marks.map((mark) => mark.textContent).join("");
@@ -461,9 +501,14 @@ async function goNote(note) {
 async function reloadReview() {
   if (!state.doc) return;
   const id = state.doc.id;
-  const updated = await request("/api/document", { ref: "snapshot/" + id });
+  const previous = state.history;
+  const [updated, history] = await Promise.all([
+    fetchDocument("snapshot/" + id),
+    previous ? fetchDocument("snapshot/" + previous.id, id) : null,
+  ]);
   if (state.doc?.id !== id) return;
   state.doc = updated;
+  if (previous && state.history === previous) state.history = history;
   renderDocument();
 }
 
@@ -508,7 +553,7 @@ function placeEditor() {
   const editor = $("note-editor");
   const slot = narrowEditor.matches && state.doc ? $("inline-editor-slot") : $("side-editor-slot");
   if (editor.parentElement !== slot) slot.append(editor);
-  $("note-source").hidden = !state.editing || state.editing.version === state.doc?.id;
+  $("note-source").hidden = !state.editing || (!state.history && state.editing.version === state.doc?.id);
 }
 
 function focusEditor() {
@@ -556,7 +601,7 @@ function closeEditor() {
   state.editing = null;
   $("note-editor").hidden = true;
   $("notes-rail").hidden = !state.doc;
-  $("notes-empty").hidden = Boolean(state.doc?.notes.length);
+  $("notes-empty").hidden = Boolean((state.history || state.doc)?.notes.length);
   if (editing && editing.returnScroll !== null && editing.viewingVersion === state.doc?.id && editing.view === state.view) {
     requestAnimationFrame(() => window.scrollTo({ top: editing.returnScroll }));
   }
@@ -571,6 +616,7 @@ $("note-form").addEventListener("submit", async (event) => {
   $("note-error").hidden = true;
   try {
     await request("/api/note", {}, { id, version, start, end, quote, body: $("note-body").value });
+    if (version === state.doc?.id) state.history = null;
     closeEditor();
     await reloadReview();
   } catch (error) {
@@ -605,6 +651,20 @@ $("baseline").addEventListener("change", () => {
   state.baseline = $("baseline").value;
   loadDiff().catch(handle);
 });
+$("note-scope").addEventListener("change", (event) => {
+  const ref = event.target.value;
+  $("closed-notes").open = false;
+  if (ref) {
+    state.baseline = ref;
+    $("baseline").value = ref;
+    loadDiff(true).catch(handle);
+  } else {
+    state.comparison += 1;
+    state.history = null;
+    renderNotes();
+    if (state.diff) renderDiff();
+  }
+});
 $("show-unchanged").addEventListener("change", (event) => {
   state.showUnchanged = event.target.checked;
   if (!state.diff) return;
@@ -629,4 +689,4 @@ $("new-note").addEventListener("click", () => openEditor());
 $("manuscript").addEventListener("click", goNoteCard);
 $("diff-blocks").addEventListener("click", goNoteCard);
 document.addEventListener("selectionchange", trackSelection);
-refreshFiles().catch(handle);
+refreshFiles(new URLSearchParams(location.search).get("file")).catch(handle);

@@ -34,9 +34,12 @@ git clone https://github.com/sincostancscseccot/zh-fiction-workflow.git "${CODEX
 
 ```text
 python scripts/review_buffer.py "<作品目录>"
+python scripts/review_buffer.py "<作品目录>" --file "V2-B_听风_v02.txt"
 ```
 
-在「通读」或「看改动」中划选文字、保存批注。审完后点「标记本版已审」，同一事件或章节的新稿就能自动对照这版。清空缓冲区后，已保存的批注和快照仍保留在作品的审校目录里。[查看审稿页用法与存储位置](references/review-browser.md)
+第一条命令打开作品的审稿页，第二条直接打开指定的缓冲稿。Agent 改稿交付后默认打开新稿并附上网址，作者可要求跳过。
+
+在「通读」或「看改动」中划选文字、保存批注。审完后点「标记本版已审」，同一事件或章节的新稿就能自动对照这版。每份稿件的批注独立显示，查看旧意见时用右栏「查看历史批注」选原稿。清空缓冲区后，已保存的批注和快照仍保留在作品的审校目录里。[查看审稿页用法与存储位置](references/review-browser.md)
 
 ## 拆分修订合稿
 

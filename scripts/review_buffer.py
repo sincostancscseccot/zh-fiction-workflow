@@ -9,9 +9,9 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from review_data import Project, ReviewStore, SNAPSHOT_ID, compare, locate_note, work_key
+from review_data import Project, ReviewStore, SNAPSHOT_ID, compare
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "review"
@@ -45,7 +45,7 @@ class ReviewApp:
                 self.opened.popitem(last=False)
         return draft
 
-    def document(self, ref):
+    def document(self, ref, reply_target=""):
         draft = self.open(ref)
         text = draft.text
         history = self.store.history(draft.work)
@@ -56,6 +56,7 @@ class ReviewApp:
                 "label": item["name"] + (" · 已审 " if item["reviewed_at"] else " · 快照 ")
                 + item["sha256"][:7],
                 "reviewed": bool(item["reviewed_at"]),
+                "has_notes": bool(item["has_notes"]),
             }
             for item in history if item["id"] != draft.id
         ]
@@ -67,13 +68,9 @@ class ReviewApp:
             }
             for item in self.project.prior_files(draft)
         )
-        notes = self.store.notes(draft.work, draft.id)
-        originals = {draft.id: text}
+        notes = self.store.notes(draft.id, reply_target or draft.id)
         for note in notes:
-            origin = note["version_id"]
-            if origin not in originals:
-                originals[origin] = self.open("snapshot/" + origin).text
-            note["placement"] = locate_note(note, text, draft.id, originals[origin])
+            note["placement"] = [note["start_pos"], note["end_pos"]]
         return {
             "id": draft.id,
             "sha256": draft.sha256,
@@ -140,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             elif route.path == "/api/files":
                 self.send_json({"project": app.project.name, "files": app.project.buffer_files()})
             elif route.path == "/api/document":
-                self.send_json(app.document(query.get("ref", [""])[0]))
+                self.send_json(app.document(query.get("ref", [""])[0], query.get("reply_target", [""])[0]))
             elif route.path == "/api/diff":
                 self.send_json(app.diff(query.get("old", [""])[0], query.get("new", [""])[0]))
             else:
@@ -191,7 +188,8 @@ def main():
     parser = argparse.ArgumentParser(description="在浏览器里审阅小说项目缓冲区。")
     parser.add_argument("project", type=Path, help="作品目录或含缓冲区的正文目录")
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--feedback", nargs="?", const="", metavar="事件或章号", help="输出未确认批注和审阅版本")
+    action.add_argument("--file", metavar="缓冲稿文件名", help="启动审稿页并选中指定的缓冲稿")
+    action.add_argument("--feedback", nargs="?", const="", metavar="文件名、版本ID或编号", help="只输出指定稿件的待复核批注")
     action.add_argument("--snapshot", metavar="版本ID", help="输出审阅快照的原始字节")
     action.add_argument("--record", nargs=2, metavar=("新缓冲稿文件名", "说明JSON"), help="给新版本登记逐条改稿说明")
     parser.add_argument("--port", type=int, default=0, help="本地端口，默认自动选择")
@@ -201,7 +199,7 @@ def main():
         project = Project(args.project)
         app = ReviewApp(project)
         if args.feedback is not None:
-            data = app.store.feedback(work_key(args.feedback) if args.feedback else None)
+            data = app.store.feedback(args.feedback)
             sys.stdout.buffer.write(json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
         elif args.snapshot:
             sys.stdout.buffer.write(app.open("snapshot/" + args.snapshot).raw)
@@ -212,10 +210,13 @@ def main():
             app.store.save_replies(draft, entries)
             print(f"已为 {draft.name} 记录 {len(entries)} 条改稿说明。")
         else:
+            if args.file and not any(item["name"] == args.file for item in project.buffer_files()):
+                raise ValueError("缓冲区没有此文件，请指定完整文件名（含扩展名）。")
             with ReviewServer(args.port, app) as server:
-                print(server.url + "/", flush=True)
+                url = server.url + "/" + ("?" + urlencode({"file": args.file}) if args.file else "")
+                print(url, flush=True)
                 if not args.no_browser:
-                    Thread(target=webbrowser.open, args=(server.url + "/",), daemon=True).start()
+                    Thread(target=webbrowser.open_new_tab, args=(url,), daemon=True).start()
                 try:
                     server.serve_forever()
                 except KeyboardInterrupt:

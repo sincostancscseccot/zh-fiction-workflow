@@ -75,7 +75,9 @@
     </main>
 
     <aside id="notes-rail" class="notes-rail" aria-label="批注" hidden>
-      <h2>批注 <span id="notes-count"></span></h2>
+      <h2><strong id="notes-title">本稿批注</strong> <span id="notes-count"></span></h2>
+      <select id="note-scope" aria-label="切换批注所属稿件" hidden></select>
+      <p id="history-source" class="note-location" hidden></p>
       <div id="side-editor-slot">
         <section id="note-editor" class="paper note-editor" aria-labelledby="note-title" hidden>
           <form id="note-form">
@@ -92,7 +94,7 @@
           </form>
         </section>
       </div>
-      <p id="notes-empty">在正文或新版改动中划选文字，就可以添加批注。</p>
+      <p id="notes-empty">本稿暂无批注。划选正文或新版文字即可添加。</p>
       <div id="notes"></div>
       <details id="closed-notes" hidden>
         <summary id="closed-count"></summary>
